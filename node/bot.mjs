@@ -216,7 +216,17 @@ async function placeOrder(state, { symbol, side, qty }) {
     return { dry: true, clientOrderId };
   }
   const accepted = await api('/v1/orders', { method: 'POST', body: JSON.stringify(body) });
-  const order = accepted.order || {};
+  let order = accepted.order || {};
+  // Fills land asynchronously (~0.5s after acceptance on MASSIVE_FX):
+  // poll the order briefly so state.fills counts real fills, which the
+  // gate-insurance decision depends on.
+  for (let i = 0; i < 6 && !(Number(order.filled_qty || 0) > 0) && order.id; i += 1) {
+    await new Promise((r) => setTimeout(r, 700));
+    try {
+      const got = await api(`/v1/orders/${order.id}`);
+      order = got.order || got;
+    } catch { break; }
+  }
   if (Number(order.filled_qty || 0) > 0) state.fills += 1;
   saveState(state);
   log(`${side} ${qty} ${symbol} id=${clientOrderId} status=${order.status} filled=${order.filled_qty}`);
